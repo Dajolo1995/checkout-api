@@ -1,0 +1,81 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Checkout API - NestJS on AWS Lambda behind API Gateway (HTTP API)
+
+Parameters:
+  DatabaseUrl:
+    Type: String
+    NoEcho: true
+    Description: postgresql://user:password@host:5432/checkout
+  CorsOrigins:
+    Type: String
+    Description: Comma separated allowed origins (CloudFront URL of the SPA)
+  PaymentApiUrl:
+    Type: String
+    Default: https://api-sandbox.co.uat.wompi.dev/v1
+  PaymentPublicKey:
+    Type: String
+  PaymentPrivateKey:
+    Type: String
+    NoEcho: true
+  PaymentIntegritySecret:
+    Type: String
+    NoEcho: true
+  PaymentEventsSecret:
+    Type: String
+    NoEcho: true
+  BaseFeeInCents:
+    Type: Number
+    Default: 300000
+  DeliveryFeeInCents:
+    Type: Number
+    Default: 1000000
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures: [arm64]
+    MemorySize: 1024
+    Timeout: 29
+
+Resources:
+  CheckoutHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 50
+        ThrottlingRateLimit: 25
+
+  CheckoutApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .lambda/
+      Handler: dist/lambda.handler
+      Environment:
+        Variables:
+          NODE_ENV: production
+          DATABASE_URL: !Ref DatabaseUrl
+          DATABASE_SSL: 'true'
+          CORS_ORIGINS: !Ref CorsOrigins
+          PAYMENT_API_URL: !Ref PaymentApiUrl
+          PAYMENT_PUBLIC_KEY: !Ref PaymentPublicKey
+          PAYMENT_PRIVATE_KEY: !Ref PaymentPrivateKey
+          PAYMENT_INTEGRITY_SECRET: !Ref PaymentIntegritySecret
+          PAYMENT_EVENTS_SECRET: !Ref PaymentEventsSecret
+          BASE_FEE_IN_CENTS: !Ref BaseFeeInCents
+          DELIVERY_FEE_IN_CENTS: !Ref DeliveryFeeInCents
+      Events:
+        Proxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref CheckoutHttpApi
+            Path: /{proxy+}
+            Method: ANY
+
+Outputs:
+  ApiUrl:
+    Description: Base URL of the API
+    Value: !Sub https://${CheckoutHttpApi}.execute-api.${AWS::Region}.amazonaws.com/api/v1
+  SwaggerUrl:
+    Description: Swagger UI
+    Value: !Sub https://${CheckoutHttpApi}.execute-api.${AWS::Region}.amazonaws.com/api/v1/docs
