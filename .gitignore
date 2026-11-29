@@ -1,2 +1,9 @@
 node_modules
+dist
+coverage
+.env
+.lambda
+.aws-sam
+samconfig.toml
+*.tsbuildinfo
 .DS_Store

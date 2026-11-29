@@ -164,7 +164,7 @@ are stored.
 ### Run locally
 
 ```bash
-cd backend
+
 cp .env.example .env          # fill in the sandbox keys
 npm install
 npm run db:migrate
