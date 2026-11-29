@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { persistenceError } from '../../domain/errors';
 import {
   fail,
@@ -18,6 +19,15 @@ const setup = () => {
 };
 
 describe('SettleTransactionUseCase', () => {
+  beforeEach(() => {
+    // Keep the test output clean; tests that check logs read these spies.
+    jest.spyOn(Logger.prototype, 'log').mockImplementation();
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    jest.spyOn(Logger.prototype, 'debug').mockImplementation();
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
   it('ignores non-final statuses', async () => {
     const { useCase, transactions } = setup();
     const result = await useCase.execute(transaction, { status: 'PENDING' });
@@ -70,5 +80,23 @@ describe('SettleTransactionUseCase', () => {
     transactions.settleIfPending.mockReturnValue(fail(persistenceError()));
     const result = await useCase.execute(transaction, { status: 'APPROVED' });
     expect(result._unsafeUnwrapErr().code).toBe('PERSISTENCE');
+  });
+
+  it('warns when an APPROVED payment had no stock to decrement', async () => {
+    const { useCase, products } = setup();
+    products.decrementStock.mockReturnValue(ok(false));
+    await useCase.execute(transaction, { status: 'APPROVED' });
+    expect(Logger.prototype.warn).toHaveBeenCalledWith(
+      expect.stringContaining('Payment APPROVED but no stock to decrement'),
+    );
+  });
+
+  it('logs at debug level when settlement was idempotent', async () => {
+    const { useCase, transactions } = setup();
+    transactions.settleIfPending.mockReturnValue(ok(null));
+    await useCase.execute(transaction, { status: 'APPROVED' });
+    expect(Logger.prototype.debug).toHaveBeenCalledWith(
+      expect.stringContaining(`reference=${transaction.reference}`),
+    );
   });
 });

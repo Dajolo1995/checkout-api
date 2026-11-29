@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { invalidSignature } from '../../domain/errors';
 import {
   fail,
@@ -20,6 +21,15 @@ const setup = () => {
 };
 
 describe('HandlePaymentEventUseCase', () => {
+  beforeEach(() => {
+    // Keep the test output clean; tests that check logs read these spies.
+    jest.spyOn(Logger.prototype, 'log').mockImplementation();
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    jest.spyOn(Logger.prototype, 'debug').mockImplementation();
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
   it('settles the transaction referenced by a valid event', async () => {
     const { useCase, transactions } = setup();
     const result = await useCase.execute({});
@@ -46,5 +56,12 @@ describe('HandlePaymentEventUseCase', () => {
     const { useCase, transactions } = setup();
     transactions.findByReference.mockReturnValue(ok(null));
     expect((await useCase.execute({}))._unsafeUnwrapErr().code).toBe('NOT_FOUND');
+  });
+
+  it('warns when the event signature is invalid', async () => {
+    const { useCase, gateway } = setup();
+    gateway.parseEvent.mockReturnValue(fail(invalidSignature()));
+    await useCase.execute({});
+    expect(Logger.prototype.warn).toHaveBeenCalledWith('Payment event rejected: invalid signature');
   });
 });

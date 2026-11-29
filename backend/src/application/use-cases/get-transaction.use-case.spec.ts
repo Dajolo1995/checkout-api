@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { gatewayError, persistenceError } from '../../domain/errors';
 import {
   fail,
@@ -24,6 +25,15 @@ const setup = () => {
 };
 
 describe('GetTransactionUseCase', () => {
+  beforeEach(() => {
+    // Keep the test output clean; tests that check logs read these spies.
+    jest.spyOn(Logger.prototype, 'log').mockImplementation();
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    jest.spyOn(Logger.prototype, 'debug').mockImplementation();
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
   it('syncs a PENDING transaction with the gateway and settles it', async () => {
     const { useCase, gateway } = setup();
     const result = await useCase.execute(transaction.id);

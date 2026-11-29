@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { gatewayError, persistenceError } from '../../domain/errors';
 import {
   config,
@@ -47,6 +48,15 @@ const setup = () => {
 };
 
 describe('CreateTransactionUseCase', () => {
+  beforeEach(() => {
+    // Keep the test output clean; tests that check logs read these spies.
+    jest.spyOn(Logger.prototype, 'log').mockImplementation();
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    jest.spyOn(Logger.prototype, 'debug').mockImplementation();
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
   it('creates a PENDING transaction, its delivery and charges the card', async () => {
     const { useCase, transactions, deliveries, gateway } = setup();
 
@@ -128,5 +138,31 @@ describe('CreateTransactionUseCase', () => {
   it('generates unique references', () => {
     expect(generateReference()).toMatch(/^TX-\d+-[0-9A-F]{8}$/);
     expect(generateReference()).not.toBe(generateReference());
+  });
+
+  it('logs the payment lifecycle without card tokens or customer data', async () => {
+    const { useCase, gateway } = setup();
+    await useCase.execute(input);
+    gateway.chargeCard.mockReturnValue(fail(gatewayError('Tarjeta rechazada')));
+    await useCase.execute(input);
+
+    const lines = (['log', 'warn', 'debug'] as const).flatMap((level) =>
+      (Logger.prototype[level] as jest.Mock).mock.calls.map(([message]) => String(message)),
+    );
+    expect(lines.some((line) => line.startsWith('Transaction created'))).toBe(true);
+    expect(lines.some((line) => line.startsWith('Gateway responded'))).toBe(true);
+    expect(Logger.prototype.warn).toHaveBeenCalledWith(
+      expect.stringContaining('message=Tarjeta rechazada'),
+    );
+    for (const secret of [
+      input.payment.cardToken,
+      input.payment.acceptanceToken,
+      customer.email,
+      customer.phone,
+      customer.fullName,
+      input.delivery.addressLine,
+    ]) {
+      expect(lines.join('\n')).not.toContain(secret);
+    }
   });
 });
