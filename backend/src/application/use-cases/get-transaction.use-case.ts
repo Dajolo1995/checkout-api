@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { errAsync, okAsync, ResultAsync } from 'neverthrow';
 import { DomainError } from '../../domain/errors';
 import { isFinalStatus, Transaction } from '../../domain/models/transaction';
@@ -21,6 +21,8 @@ import { SettleTransactionUseCase } from './settle-transaction.use-case';
  */
 @Injectable()
 export class GetTransactionUseCase {
+  private readonly logger = new Logger(GetTransactionUseCase.name);
+
   constructor(
     @Inject(TRANSACTION_REPOSITORY)
     private readonly transactions: TransactionRepository,
@@ -51,6 +53,11 @@ export class GetTransactionUseCase {
 
     return this.gateway
       .getTransaction(transaction.gatewayTransactionId)
+      .andTee((result) =>
+        this.logger.log(
+          `Transaction synced with gateway reference=${transaction.reference} status=${result.status}`,
+        ),
+      )
       .andThen((result) =>
         isFinalStatus(result.status)
           ? this.settle.execute(transaction, result)

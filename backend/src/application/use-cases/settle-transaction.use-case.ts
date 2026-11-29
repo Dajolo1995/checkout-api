@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { okAsync, ResultAsync } from 'neverthrow';
 import { DomainError } from '../../domain/errors';
 import {
@@ -22,6 +22,8 @@ import { requireFound } from '../shared';
  */
 @Injectable()
 export class SettleTransactionUseCase {
+  private readonly logger = new Logger(SettleTransactionUseCase.name);
+
   constructor(
     @Inject(TRANSACTION_REPOSITORY)
     private readonly transactions: TransactionRepository,
@@ -39,6 +41,15 @@ export class SettleTransactionUseCase {
 
     return this.transactions
       .settleIfPending(transaction.id, update)
+      .andTee((settled) =>
+        settled
+          ? this.logger.log(
+              `Transaction settled reference=${settled.reference} status=${settled.status}`,
+            )
+          : this.logger.debug(
+              `Settlement skipped (idempotent), already settled reference=${transaction.reference}`,
+            ),
+      )
       .andThen((settled) =>
         settled ? this.applyEffects(settled) : this.reload(transaction.id),
       );
@@ -48,18 +59,38 @@ export class SettleTransactionUseCase {
     if (transaction.status !== 'APPROVED') {
       return this.deliveries
         .updateStatus(transaction.id, 'CANCELLED')
+        .andTee(() => this.logDelivery(transaction, 'CANCELLED'))
         .map(() => transaction);
     }
 
     return this.products
       .decrementStock(transaction.productId, transaction.quantity)
-      .andThen((decremented) =>
-        this.deliveries.updateStatus(
-          transaction.id,
-          decremented ? 'ASSIGNED' : 'CANCELLED',
-        ),
+      .andTee((decremented) =>
+        decremented
+          ? this.logger.log(
+              `Stock decremented productId=${transaction.productId} quantity=${transaction.quantity}`,
+            )
+          : this.logger.warn(
+              `Payment APPROVED but no stock to decrement reference=${transaction.reference} productId=${transaction.productId} quantity=${transaction.quantity}`,
+            ),
       )
+      .andThen((decremented) => {
+        const status = decremented ? 'ASSIGNED' : 'CANCELLED';
+        return this.deliveries
+          .updateStatus(transaction.id, status)
+          .andTee(() => this.logDelivery(transaction, status));
+      })
       .map(() => transaction);
+  }
+
+  private logDelivery(
+    transaction: Transaction,
+    status: 'ASSIGNED' | 'CANCELLED',
+  ) {
+    const action = status === 'ASSIGNED' ? 'assigned' : 'cancelled';
+    this.logger.log(
+      `Delivery ${action} reference=${transaction.reference} transactionId=${transaction.id} status=${status}`,
+    );
   }
 
   private reload(id: string) {
