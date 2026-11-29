@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { errAsync, okAsync, ResultAsync } from 'neverthrow';
 import { DomainError } from '../../domain/errors';
@@ -57,6 +57,8 @@ export const generateReference = () =>
 
 @Injectable()
 export class CreateTransactionUseCase {
+  private readonly logger = new Logger(CreateTransactionUseCase.name);
+
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(PRODUCT_REPOSITORY) private readonly products: ProductRepository,
@@ -109,6 +111,12 @@ export class CreateTransactionUseCase {
         customerId: customer.id,
         ...amounts,
       })
+      // Only ids, amounts and status: never customer or payment data.
+      .andTee((transaction) =>
+        this.logger.log(
+          `Transaction created id=${transaction.id} reference=${transaction.reference} status=${transaction.status} total=${transaction.totalAmountInCents} ${transaction.currency} productId=${transaction.productId} quantity=${transaction.quantity}`,
+        ),
+      )
       .map((transaction) => ({ product, customer, transaction }));
   }
 
@@ -147,6 +155,18 @@ export class CreateTransactionUseCase {
         installments: input.payment.installments,
         acceptanceToken: input.payment.acceptanceToken,
         acceptPersonalAuth: input.payment.acceptPersonalAuth,
+      })
+      .andTee((result) =>
+        this.logger.log(
+          `Gateway responded reference=${transaction.reference} gatewayTransactionId=${result.gatewayTransactionId} status=${result.status}`,
+        ),
+      )
+      .orTee((error) => {
+        if (error.code === 'PAYMENT_GATEWAY') {
+          this.logger.warn(
+            `Gateway failed, marking transaction as ERROR reference=${transaction.reference} message=${error.message}`,
+          );
+        }
       })
       .map((result): GatewayUpdate => result)
       .orElse((error) =>
